@@ -110,7 +110,7 @@ if st.session_state.is_running:
 
         // 4. Логика цикла
         function startCycle() {{
-            let timeLeft = 5; 
+            let timeLeft = 15; 
             timerEl.innerText = "До ответа: " + timeLeft + " сек";
             
             const interval = setInterval(() => {{
