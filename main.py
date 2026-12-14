@@ -320,44 +320,70 @@ html_code = f"""
     }}
     
     // --- ОБРАБОТКА ГОЛОСОВОГО ВВОДА ---
-    function handleVoiceInput(text) {{
-        console.log("Processing:", text);
+function handleVoiceInput(text) {{
+    console.log("Processing:", text);
+    
+    if (MODE === 'voice_dictation') {{
+        const isCalculateCommand = text.includes('равно') || text.includes('ответ') || text.includes('посчитай') || text.includes('итог');
         
-        if (MODE === 'voice_dictation') {{
-            const isCalculateCommand = text.includes('равно') || text.includes('ответ') || text.includes('посчитай') || text.includes('итог');
+        const normalizedText = normalizeText(text);
+        
+        if (normalizedText && !dictationText.endsWith(normalizedText)) {{
+            dictationText += ' ' + normalizedText;
+            dictationText = dictationText.trim();
+            updateDictationDisplay();
+        }}
+        
+        if (isCalculateCommand) {{
+            setTimeout(() => calculateDictation(), 300);
+        }}
+    }} 
+    else if (isRunning) {{
+        // НОРМАЛИЗУЕМ произнесенный текст (заменяем слова на цифры)
+        const normalizedSpoken = normalizeText(text);
+        console.log("Normalized spoken:", normalizedSpoken);
+        
+        // Извлекаем все числа из нормализованного текста
+        const numbers = normalizedSpoken.match(/\\d+/g);
+        
+        if (numbers && numbers.length > 0) {{
+            // Проверяем, есть ли правильный ответ среди названных чисел
+            const correctAnswerNum = parseInt(currentAnswer);
+            let isCorrect = false;
             
-            const normalizedText = normalizeText(text);
-            
-            // Дополнительная проверка: не добавляем ли мы уже существующий текст
-            if (normalizedText && !dictationText.endsWith(normalizedText)) {{
-                dictationText += ' ' + normalizedText;
-                dictationText = dictationText.trim();
-                updateDictationDisplay();
+            for (let num of numbers) {{
+                if (parseInt(num) === correctAnswerNum) {{
+                    isCorrect = true;
+                    break;
+                }}
             }}
             
-            if (isCalculateCommand) {{
-                setTimeout(() => calculateDictation(), 300);
-            }}
-        }} 
-        else if (isRunning) {{
-            const numbers = text.match(/\\d+/g);
-            if (numbers) {{
-                const spokenAnswer = numbers[numbers.length - 1];
-                if (spokenAnswer === currentAnswer) {{
-                    speak("Верно!");
-                    const qEl = document.getElementById('question');
-                    if (qEl) {{
-                        qEl.classList.add('correct');
-                        qEl.innerText = currentQuestion + ' = ' + currentAnswer;
-                    }}
-                    
+            if (isCorrect) {{
+                // ПРАВИЛЬНЫЙ ОТВЕТ!
+                speak("Верно!");
+                const qEl = document.getElementById('question');
+                if (qEl) {{
+                    qEl.classList.add('correct');
+                    qEl.innerText = currentQuestion + ' = ' + currentAnswer;
+                }}
+                
+                setTimeout(() => {{
+                    nextProblem();
+                }}, 1500);
+            }} else {{
+                // НЕПРАВИЛЬНЫЙ ОТВЕТ - показываем подсказку
+                console.log("Wrong answer. Said:", numbers, "Expected:", currentAnswer);
+                const qEl = document.getElementById('question');
+                if (qEl) {{
+                    qEl.style.color = '#ff6b6b';
                     setTimeout(() => {{
-                        nextProblem();
-                    }}, 1500);
+                        qEl.style.color = '#fff';
+                    }}, 1000);
                 }}
             }}
         }}
     }}
+}}
     
     // --- РЕНДЕРИНГ ---
     function renderQuestion() {{
