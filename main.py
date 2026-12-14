@@ -157,7 +157,7 @@ html_code = f"""
     </div>
 
     <script>
-    // --- КОНФИГУРАЦИЯ ---
+    // --- КОНФИГУРАЦИЯ ИЗ PYTHON ---
     const MODE = '{st.session_state.mode}';
     const MIC_ACTIVE = {str(st.session_state.mic_active).lower()};
     
@@ -168,11 +168,11 @@ html_code = f"""
     let dictationText = '';
     let calculatedResult = null;
     
-    // Защита от дублей
-    let lastSpokenHash = "";
-    let restartTimeout;
-
-    // --- НОРМАЛИЗАЦИЯ ---
+    // ЗАЩИТА ОТ ДУБЛИРОВАНИЯ НА МОБИЛЬНЫХ
+    let processedResults = new Set(); // Храним хэши уже обработанных результатов
+    let lastProcessTime = 0; // Время последней обработки
+    
+    // --- НОРМАЛИЗАЦИЯ ТЕКСТА ---
     function normalizeText(text) {{
         let normalized = text.toLowerCase();
         
@@ -203,14 +203,13 @@ html_code = f"""
             .replace(/ответ/g, '')
             .replace(/посчитай/g, '')
             .replace(/итог/g, '');
-            
-        // Убираем все кроме цифр, знаков и пробелов
-        normalized = normalized.replace(/[^0-9+\\-*/.\\s]/g, '').trim();
+        
+        normalized = normalized.replace(/\\s+/g, ' ').trim();
         
         return normalized;
     }}
     
-    // --- ГЕНЕРАЦИЯ ---
+    // --- ГЕНЕРАЦИЯ ПРИМЕРОВ ---
     function generateProblem(digits) {{
         const maxVal = Math.pow(10, digits) - 1;
         const minVal = digits === 1 ? 1 : Math.pow(10, digits - 1);
@@ -239,8 +238,12 @@ html_code = f"""
     const synth = window.speechSynthesis;
     let voices = [];
     
-    function loadVoices() {{ voices = synth.getVoices(); }}
-    if (speechSynthesis.onvoiceschanged !== undefined) speechSynthesis.onvoiceschanged = loadVoices;
+    function loadVoices() {{
+        voices = synth.getVoices();
+    }}
+    if (speechSynthesis.onvoiceschanged !== undefined) {{
+        speechSynthesis.onvoiceschanged = loadVoices;
+    }}
     loadVoices();
     
     function speak(text) {{
@@ -261,76 +264,71 @@ html_code = f"""
         }}, 500);
     }}
     
-    // --- РАСПОЗНАВАНИЕ (УЛУЧШЕННОЕ) ---
+    // --- РАСПОЗНАВАНИЕ РЕЧИ (ИСПРАВЛЕНО ДЛЯ МОБИЛЬНЫХ) ---
     let recognition;
     if (MIC_ACTIVE && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {{
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         recognition = new SpeechRecognition();
-        
-        // ВАЖНО: continuous=true и interimResults=true для максимальной чувствительности
         recognition.continuous = true;
-        recognition.interimResults = true; 
+        recognition.interimResults = false; // ВАЖНО: false для мобильных!
         recognition.lang = 'ru-RU';
         
         recognition.onresult = (event) => {{
-            // Сбрасываем таймер перезапуска, так как мы слышим звук
-            clearTimeout(restartTimeout);
+            const currentTime = Date.now();
             
-            let finalTranscript = '';
-            let interimTranscript = '';
+            // Защита от слишком частых вызовов (менее 300мс)
+            if (currentTime - lastProcessTime < 300) {{
+                return;
+            }}
             
-            for (let i = event.resultIndex; i < event.results.length; ++i) {{
+            for (let i = 0; i < event.results.length; ++i) {{
                 if (event.results[i].isFinal) {{
-                    finalTranscript += event.results[i][0].transcript;
-                }} else {{
-                    interimTranscript += event.results[i][0].transcript;
+                    const transcript = event.results[i][0].transcript.trim();
+                    
+                    // Создаем уникальный хэш для этого результата
+                    const resultHash = `${{i}}_${{transcript}}_${{event.results[i][0].confidence}}`;
+                    
+                    // Проверяем, не обрабатывали ли мы уже этот результат
+                    if (!processedResults.has(resultHash)) {{
+                        processedResults.add(resultHash);
+                        lastProcessTime = currentTime;
+                        
+                        console.log("New result:", transcript);
+                        handleVoiceInput(transcript.toLowerCase());
+                    }}
                 }}
             }}
             
-            // Показываем пользователю, что мы слышим В РЕАЛЬНОМ ВРЕМЕНИ
-            updateLiveDisplay(interimTranscript || finalTranscript);
-            
-            if (finalTranscript) {{
-                handleVoiceInput(finalTranscript.trim().toLowerCase());
+            // Очищаем старые результаты из Set (оставляем только последние 10)
+            if (processedResults.size > 10) {{
+                const arr = Array.from(processedResults);
+                processedResults = new Set(arr.slice(-10));
             }}
         }};
         
         recognition.onend = () => {{
-            // Если микрофон остановился сам (тишина), перезапускаем его через 100мс
             if (MIC_ACTIVE) {{
-                restartTimeout = setTimeout(() => {{
-                    try {{ recognition.start(); }} catch(e) {{}}
-                }}, 100);
+                try {{ recognition.start(); }} catch(e) {{}}
             }}
         }};
         
         recognition.onerror = (event) => {{
             console.error("Mic error:", event.error);
-            // При ошибке no-speech тоже пробуем перезапустить
-            if (event.error === 'no-speech' || event.error === 'aborted') {{
-                 restartTimeout = setTimeout(() => {{
-                    try {{ recognition.start(); }} catch(e) {{}}
-                }}, 100);
-            }}
         }};
         
         try {{ recognition.start(); }} catch(e) {{}}
     }}
     
-    // --- ОБРАБОТКА ВВОДА ---
+    // --- ОБРАБОТКА ГОЛОСОВОГО ВВОДА ---
     function handleVoiceInput(text) {{
-        console.log("Processed Input:", text);
-        
-        // Создаем хэш для защиты от полных дублей подряд
-        const currentHash = text + Date.now(); 
-        if (text === lastSpokenHash) return; // Игнорируем точные повторы
-        lastSpokenHash = text;
+        console.log("Processing:", text);
         
         if (MODE === 'voice_dictation') {{
-            const isCalculateCommand = text.includes('равно') || text.includes('ответ') || text.includes('посчитай');
+            const isCalculateCommand = text.includes('равно') || text.includes('ответ') || text.includes('посчитай') || text.includes('итог');
             
             const normalizedText = normalizeText(text);
             
+            // Дополнительная проверка: не добавляем ли мы уже существующий текст
             if (normalizedText && !dictationText.endsWith(normalizedText)) {{
                 dictationText += ' ' + normalizedText;
                 dictationText = dictationText.trim();
@@ -338,19 +336,13 @@ html_code = f"""
             }}
             
             if (isCalculateCommand) {{
-                setTimeout(() => calculateDictation(), 200);
+                setTimeout(() => calculateDictation(), 300);
             }}
         }} 
         else if (isRunning) {{
-            // Ищем ВСЕ цифры в сказанном, а не только в конце
             const numbers = text.match(/\\d+/g);
-            
             if (numbers) {{
-                // Берем последнюю найденную цифру (обычно это и есть ответ)
                 const spokenAnswer = numbers[numbers.length - 1];
-                
-                console.log(`Checking: Spoken "${spokenAnswer}" vs Answer "${currentAnswer}"`);
-                
                 if (spokenAnswer === currentAnswer) {{
                     speak("Верно!");
                     const qEl = document.getElementById('question');
@@ -359,37 +351,20 @@ html_code = f"""
                         qEl.innerText = currentQuestion + ' = ' + currentAnswer;
                     }}
                     
-                    // Сразу переходим к следующему, не ждем долго
                     setTimeout(() => {{
                         nextProblem();
-                    }}, 1000);
+                    }}, 1500);
                 }}
             }}
         }}
     }}
     
-    // --- UI ФУНКЦИИ ---
-    function updateLiveDisplay(text) {{
-        // Обновляем текст в поле диктовки или в специальном индикаторе
-        const display = document.getElementById('live-indicator');
-        if (display) {{
-            display.innerText = text || "Слушаю...";
-        }}
-    }}
-    
-    function updateDictationDisplay() {{
-        const display = document.getElementById('dictation-display');
-        if (display) {{
-            display.innerText = dictationText || 'Начните говорить...';
-        }}
-    }}
-    
+    // --- РЕНДЕРИНГ ---
     function renderQuestion() {{
         const content = document.getElementById('content');
         content.innerHTML = `
             <h2>⚡ Быстрый Счет</h2>
             <div class="question" id="question">${{currentQuestion}}</div>
-            <div id="live-indicator" style="font-size:1.2rem; opacity:0.8; margin-bottom:10px;">Слушаю...</div>
             <p>Назовите ответ вслух...</p>
             <button onclick="toggleRunning()">${{isRunning ? '⏹ ПАУЗА' : '▶ ЗАПУСТИТЬ'}}</button>
         `;
@@ -400,7 +375,6 @@ html_code = f"""
         content.innerHTML = `
             <h2>🗣 Режим диктовки</h2>
             <p>Называйте пример. Скажите <strong>'Равно'</strong> для расчета.</p>
-            <div id="live-indicator" style="font-size:1.2rem; opacity:0.8; margin-bottom:5px;">Слушаю...</div>
             <div class="dictation-box" id="dictation-display">${{dictationText || 'Начните говорить...'}}</div>
             ${{calculatedResult !== null ? `<div class="result">= ${{calculatedResult}}</div>` : ''}}
             <button onclick="resetDictation()">🗑 Сбросить</button>
@@ -408,25 +382,39 @@ html_code = f"""
         `;
     }}
     
+    function updateDictationDisplay() {{
+        const display = document.getElementById('dictation-display');
+        if (display) {{
+            display.innerText = dictationText || 'Начните говорить...';
+        }}
+    }}
+    
     function calculateDictation() {{
         let expr = dictationText;
-        expr = expr.replace(/[^0-9+\\-*/.\\s]/g, '').trim();
+        expr = expr.replace(/[^0-9+\\-*/.\\s]/g, '');
+        expr = expr.trim();
+        
+        console.log("Calculating:", expr);
         
         if (expr) {{
             try {{
                 calculatedResult = eval(expr);
                 renderDictation();
             }} catch(e) {{
-                calculatedResult = 'Ошибка';
+                console.error("Calculation error:", e);
+                calculatedResult = 'Ошибка в выражении';
                 renderDictation();
             }}
+        }} else {{
+            calculatedResult = 'Нет данных для расчета';
+            renderDictation();
         }}
     }}
     
     function resetDictation() {{
         dictationText = '';
         calculatedResult = null;
-        lastSpokenHash = "";
+        processedResults.clear(); // Очищаем кэш обработанных результатов
         renderDictation();
     }}
     
@@ -440,7 +428,7 @@ html_code = f"""
         }}
     }}
     
-    // --- СТАРТ ---
+    // --- ИНИЦИАЛИЗАЦИЯ ---
     if (MODE === 'voice_dictation') {{
         renderDictation();
     }} else {{
