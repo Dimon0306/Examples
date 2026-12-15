@@ -1,5 +1,4 @@
 import streamlit as st
-
 import random
 
 # --- Настройка страницы ---
@@ -62,29 +61,20 @@ if not st.session_state.mic_active:
         st.session_state.mic_active = True
         st.rerun()
 else:
-    st.success("✅ Микрофон активен")
+    st.success("✅ Микрофон активен (звук перезагрузки отключен)")
 
 st.markdown('</div>', unsafe_allow_html=True)
 
 # --- ГЛАВНЫЙ HTML С ВСЕЙ ЛОГИКОЙ ---
-# Вся логика работает в браузере. Streamlit только рендерит этот HTML.
-
 html_code = f"""
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
-        body {{
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            margin: 0;
-            padding: 20px;
-            color: white;
-        }}
-        .container {{
-            max-width: 800px;
-            margin: 0 auto;
-        }}
+        body {{ font-family: sans-serif; margin: 0; padding: 20px; color: white; }}
+        .container {{ max-width: 800px; margin: 0 auto; }}
         .card {{
             background: rgba(255, 255, 255, 0.25);
             box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
@@ -96,57 +86,27 @@ html_code = f"""
             margin-bottom: 20px;
         }}
         .question {{
-            font-size: 5rem;
-            font-weight: 900;
-            text-shadow: 4px 4px 8px rgba(0,0,0,0.5);
-            margin: 20px 0;
-            transition: all 0.3s ease;
+            font-size: 5rem; font-weight: 900; text-shadow: 4px 4px 8px rgba(0,0,0,0.5);
+            margin: 20px 0; transition: all 0.3s ease;
         }}
-        .question.correct {{
-            color: #00ff00 !important;
-            transform: scale(1.1);
-        }}
+        .question.correct {{ color: #00ff00 !important; transform: scale(1.1); }}
+        .question.wrong {{ color: #ff6b6b !important; }}
         .dictation-box {{
-            background: rgba(0, 0, 0, 0.3);
-            padding: 15px;
-            border-radius: 15px;
-            margin: 15px 0;
-            min-height: 80px;
-            border: 2px dashed rgba(255,255,255,0.6);
-            font-size: 1.5rem;
-            font-weight: bold;
+            background: rgba(0, 0, 0, 0.3); padding: 15px; border-radius: 15px;
+            margin: 15px 0; min-height: 80px; border: 2px dashed rgba(255,255,255,0.6);
+            font-size: 1.5rem; font-weight: bold; word-wrap: break-word;
         }}
         .result {{
-            font-size: 4rem;
-            color: #ffd700;
-            font-weight: bold;
-            text-shadow: 2px 2px 4px black;
-            margin-top: 20px;
-            animation: popIn 0.4s ease;
+            font-size: 4rem; color: #ffd700; font-weight: bold;
+            text-shadow: 2px 2px 4px black; margin-top: 20px; animation: popIn 0.4s ease;
         }}
-        @keyframes popIn {{
-            0% {{ transform: scale(0); opacity: 0; }}
-            100% {{ transform: scale(1); opacity: 1; }}
-        }}
+        @keyframes popIn {{ 0% {{ transform: scale(0); opacity: 0; }} 100% {{ transform: scale(1); opacity: 1; }} }}
         button {{
-            background: rgba(255, 255, 255, 0.9);
-            color: #333;
-            border: none;
-            padding: 15px 30px;
-            font-size: 1.2rem;
-            font-weight: bold;
-            border-radius: 50px;
-            cursor: pointer;
-            margin: 10px;
-            transition: transform 0.2s;
+            background: rgba(255, 255, 255, 0.9); color: #333; border: none;
+            padding: 15px 30px; font-size: 1.2rem; font-weight: bold;
+            border-radius: 50px; cursor: pointer; margin: 10px; transition: transform 0.2s;
         }}
-        button:hover {{
-            transform: scale(1.05);
-            background: white;
-        }}
-        .hidden {{
-            display: none;
-        }}
+        button:hover {{ transform: scale(1.05); background: white; }}
     </style>
 </head>
 <body>
@@ -157,313 +117,239 @@ html_code = f"""
     </div>
 
     <script>
-    // --- КОНФИГУРАЦИЯ ИЗ PYTHON ---
-    const MODE = '{st.session_state.mode}';
-    const MIC_ACTIVE = {str(st.session_state.mic_active).lower()};
-    
-    // --- СОСТОЯНИЕ ---
-    let isRunning = false;
-    let currentQuestion = '';
-    let currentAnswer = '';
-    let dictationText = '';
-    let calculatedResult = null;
-    
-    // ЗАЩИТА ОТ ДУБЛИРОВАНИЯ НА МОБИЛЬНЫХ
-    let processedResults = new Set(); // Храним хэши уже обработанных результатов
-    let lastProcessTime = 0; // Время последней обработки
-    
-    // --- НОРМАЛИЗАЦИЯ ТЕКСТА ---
-    function normalizeText(text) {{
-        let normalized = text.toLowerCase();
+        // --- КОНФИГУРАЦИЯ ---
+        const MODE = '{st.session_state.mode}';
+        const MIC_ACTIVE = {str(st.session_state.mic_active).lower()};
         
-        const numberWords = {{
-            'ноль': '0', 'один': '1', 'два': '2', 'три': '3', 'четыре': '4',
-            'пять': '5', 'шесть': '6', 'семь': '7', 'восемь': '8', 'девять': '9',
-            'десять': '10', 'одиннадцать': '11', 'двенадцать': '12', 'тринадцать': '13',
-            'четырнадцать': '14', 'пятнадцать': '15', 'шестнадцать': '16', 'семнадцать': '17',
-            'восемнадцать': '18', 'девятнадцать': '19', 'двадцать': '20',
-            'тридцать': '30', 'сорок': '40', 'пятьдесят': '50', 'шестьдесят': '60',
-            'семьдесят': '70', 'восемьдесят': '80', 'девяносто': '90', 'сто': '100'
-        }};
+        // --- СОСТОЯНИЕ ---
+        let isRunning = false;
+        let currentQuestion = '';
+        let currentAnswer = '';
+        let dictationText = '';
+        let calculatedResult = null;
         
-        for (let [word, num] of Object.entries(numberWords)) {{
-            const regex = new RegExp('\\\\b' + word + '\\\\b', 'g');
-            normalized = normalized.replace(regex, num);
-        }}
-        
-        normalized = normalized
-            .replace(/плюс/g, '+')
-            .replace(/минус/g, '-')
-            .replace(/x/g, '*')
-            .replace(/умножить на/g, '*')
-            .replace(/умножить/g, '*')
-            .replace(/разделить на/g, '/')
-            .replace(/разделить/g, '/')
-            .replace(/равно/g, '')
-            .replace(/ответ/g, '')
-            .replace(/посчитай/g, '')
-            .replace(/итог/g, '');
-        
-        normalized = normalized.replace(/\\s+/g, ' ').trim();
-        
-        return normalized;
-    }}
-    
-    // --- ГЕНЕРАЦИЯ ПРИМЕРОВ ---
-    function generateProblem(digits) {{
-        const maxVal = Math.pow(10, digits) - 1;
-        const minVal = digits === 1 ? 1 : Math.pow(10, digits - 1);
-        
-        let a = Math.floor(Math.random() * (maxVal - minVal + 1)) + minVal;
-        let b = Math.floor(Math.random() * (maxVal - minVal + 1)) + minVal;
-        const ops = ['+', '-'];
-        const op = ops[Math.floor(Math.random() * ops.length)];
-        
-        if (op === '-' && a < b) [a, b] = [b, a];
-        
-        const answer = op === '+' ? a + b : a - b;
-        return {{ question: `${{a}} ${{op}} ${{b}}`, answer: String(answer) }};
-    }}
-    
-    function nextProblem() {{
-        const digits = parseInt(MODE.split('_')[1]);
-        const problem = generateProblem(digits);
-        currentQuestion = problem.question;
-        currentAnswer = problem.answer;
-        renderQuestion();
-        speakQuestion();
-    }}
-    
-    // --- ГОЛОС ---
-    const synth = window.speechSynthesis;
-    let voices = [];
-    
-    function loadVoices() {{
-        voices = synth.getVoices();
-    }}
-    if (speechSynthesis.onvoiceschanged !== undefined) {{
-        speechSynthesis.onvoiceschanged = loadVoices;
-    }}
-    loadVoices();
-    
-    function speak(text) {{
-        if (!MIC_ACTIVE) return;
-        synth.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        const ruVoice = voices.find(v => v.lang.includes('ru'));
-        if (ruVoice) u.voice = ruVoice;
-        u.pitch = 1.4;
-        u.rate = 1.1;
-        synth.speak(u);
-    }}
-    
-    function speakQuestion() {{
-        setTimeout(() => {{
-            const q = currentQuestion.replace(/\\+/g, ' плюс ').replace(/-/g, ' минус ');
-            speak(q);
-        }}, 500);
-    }}
-    
-    // --- РАСПОЗНАВАНИЕ РЕЧИ (ИСПРАВЛЕНО ДЛЯ МОБИЛЬНЫХ) ---
-    let recognition;
-    if (MIC_ACTIVE && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {{
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = false; // ВАЖНО: false для мобильных!
-        recognition.lang = 'ru-RU';
-        
-        recognition.onresult = (event) => {{
-            const currentTime = Date.now();
+        // Защита от дублей (для мобильных)
+        let processedHashes = new Set();
+        let lastProcessTime = 0;
+
+        // --- НОРМАЛИЗАЦИЯ (Слова -> Цифры) ---
+        function normalizeText(text) {{
+            let normalized = text.toLowerCase();
+            const numWords = {{
+                'ноль': '0', 'один': '1', 'два': '2', 'три': '3', 'четыре': '4',
+                'пять': '5', 'шесть': '6', 'семь': '7', 'восемь': '8', 'девять': '9',
+                'десять': '10', 'одиннадцать': '11', 'двенадцать': '12', 'тринадцать': '13',
+                'четырнадцать': '14', 'пятнадцать': '15', 'шестнадцать': '16', 'семнадцать': '17',
+                'восемнадцать': '18', 'девятнадцать': '19', 'двадцать': '20',
+                'тридцать': '30', 'сорок': '40', 'пятьдесят': '50', 'шестьдесят': '60',
+                'семьдесят': '70', 'восемьдесят': '80', 'девяносто': '90', 'сто': '100'
+            }};
             
-            // Защита от слишком частых вызовов (менее 300мс)
-            if (currentTime - lastProcessTime < 300) {{
-                return;
+            for (let [word, num] of Object.entries(numWords)) {{
+                const regex = new RegExp('\\\\b' + word + '\\\\b', 'g');
+                normalized = normalized.replace(regex, num);
             }}
             
-            for (let i = 0; i < event.results.length; ++i) {{
-                if (event.results[i].isFinal) {{
-                    const transcript = event.results[i][0].transcript.trim();
-                    
-                    // Создаем уникальный хэш для этого результата
-                    const resultHash = `${{i}}_${{transcript}}_${{event.results[i][0].confidence}}`;
-                    
-                    // Проверяем, не обрабатывали ли мы уже этот результат
-                    if (!processedResults.has(resultHash)) {{
-                        processedResults.add(resultHash);
-                        lastProcessTime = currentTime;
+            return normalized
+                .replace(/плюс/g, '+').replace(/минус/g, '-')
+                .replace(/x/g, '*').replace(/умножить на/g, '*').replace(/умножить/g, '*')
+                .replace(/разделить на/g, '/').replace(/разделить/g, '/')
+                .replace(/равно/g, '').replace(/ответ/g, '').replace(/посчитай/g, '').replace(/итог/g, '')
+                .replace(/\\s+/g, ' ').trim();
+        }}
+        
+        // --- ГЕНЕРАЦИЯ ПРИМЕРОВ ---
+        function generateProblem(digits) {{
+            const maxVal = Math.pow(10, digits) - 1;
+            const minVal = digits === 1 ? 1 : Math.pow(10, digits - 1);
+            let a = Math.floor(Math.random() * (maxVal - minVal + 1)) + minVal;
+            let b = Math.floor(Math.random() * (maxVal - minVal + 1)) + minVal;
+            const op = Math.random() > 0.5 ? '+' : '-';
+            if (op === '-' && a < b) [a, b] = [b, a];
+            const answer = op === '+' ? a + b : a - b;
+            return {{ question: `${{a}} ${{op}} ${{b}}`, answer: String(answer) }};
+        }}
+        
+        function nextProblem() {{
+            const digits = parseInt(MODE.split('_')[1]);
+            const problem = generateProblem(digits);
+            currentQuestion = problem.question;
+            currentAnswer = problem.answer;
+            renderQuestion();
+            speakQuestion();
+        }}
+        
+        // --- ГОЛОС ---
+        const synth = window.speechSynthesis;
+        let voices = [];
+        function loadVoices() {{ voices = synth.getVoices(); }}
+        if (speechSynthesis.onvoiceschanged !== undefined) speechSynthesis.onvoiceschanged = loadVoices;
+        loadVoices();
+        
+        function speak(text) {{
+            if (!MIC_ACTIVE) return;
+            synth.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            const ruVoice = voices.find(v => v.lang.includes('ru'));
+            if (ruVoice) u.voice = ruVoice;
+            u.pitch = 1.4; u.rate = 1.1;
+            synth.speak(u);
+        }}
+        
+        function speakQuestion() {{
+            setTimeout(() => {{
+                const q = currentQuestion.replace(/\\+/g, ' плюс ').replace(/-/g, ' минус ');
+                speak(q);
+            }}, 500);
+        }}
+        
+        // --- РАСПОЗНАВАНИЕ (БЕЗ ЗВУКА ПЕРЕЗАГРУЗКИ) ---
+        let recognition;
+        if (MIC_ACTIVE && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {{
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRecognition();
+            
+            // ВАЖНО: Отключаем промежуточные результаты, чтобы не было шума и дублей
+            recognition.interimResults = false; 
+            recognition.continuous = true; // Продолжаем слушать
+            recognition.lang = 'ru-RU';
+            
+            recognition.onresult = (event) => {{
+                const currentTime = Date.now();
+                // Защита от частых срабатываний (300мс)
+                if (currentTime - lastProcessTime < 300) return;
+                
+                for (let i = 0; i < event.results.length; ++i) {{
+                    if (event.results[i].isFinal) {{
+                        const transcript = event.results[i][0].transcript.trim();
+                        // Хэш для уникальности
+                        const hash = transcript + event.results[i][0].confidence;
                         
-                        console.log("New result:", transcript);
-                        handleVoiceInput(transcript.toLowerCase());
+                        if (!processedHashes.has(hash)) {{
+                            processedHashes.add(hash);
+                            lastProcessTime = currentTime;
+                            handleVoiceInput(transcript.toLowerCase());
+                            
+                            // Чистим память хэшей
+                            if (processedHashes.size > 20) processedHashes.clear();
+                        }}
+                    }}
+                }}
+            }};
+            
+            // ВАЖНО: Убрали recognition.onend, который делал restart().
+            // Теперь микрофон просто слушает, пока браузер сам не решит остановить (например, при тишине 10-15 сек).
+            // Если он остановится, пользователь увидит сообщение об ошибке или просто тишину, но звука "клик" не будет.
+            
+            recognition.onerror = (event) => {{
+                console.error("Mic error:", event.error);
+                // Если ошибка 'no-speech', можно попробовать перезапустить тихо, но лучше оставить как есть
+            }};
+            
+            try {{ recognition.start(); }} catch(e) {{}}
+        }}
+        
+        // --- ОБРАБОТКА ВВОДА ---
+        function handleVoiceInput(text) {{
+            console.log("Heard:", text);
+            
+            if (MODE === 'voice_dictation') {{
+                const isCalc = text.includes('равно') || text.includes('ответ') || text.includes('посчитай');
+                const norm = normalizeText(text);
+                
+                if (norm && !dictationText.endsWith(norm)) {{
+                    dictationText += ' ' + norm;
+                    dictationText = dictationText.trim();
+                    updateDictationDisplay();
+                }}
+                
+                if (isCalc) setTimeout(() => calculateDictation(), 300);
+            }} 
+            else if (isRunning) {{
+                const normSpoken = normalizeText(text);
+                const numbers = normSpoken.match(/\\d+/g);
+                
+                if (numbers) {{
+                    const correctNum = parseInt(currentAnswer);
+                    let isCorrect = false;
+                    
+                    for (let num of numbers) {{
+                        if (parseInt(num) === correctNum) {{
+                            isCorrect = true; break;
+                        }}
+                    }}
+                    
+                    const qEl = document.getElementById('question');
+                    if (isCorrect) {{
+                        speak("Верно!");
+                        if (qEl) {{
+                            qEl.classList.add('correct');
+                            qEl.innerText = currentQuestion + ' = ' + currentAnswer;
+                        }}
+                        setTimeout(() => nextProblem(), 1500);
+                    }} else {{
+                        // Подсветка ошибки
+                        if (qEl) {{
+                            qEl.classList.add('wrong');
+                            setTimeout(() => qEl.classList.remove('wrong'), 800);
+                        }}
                     }}
                 }}
             }}
-            
-            // Очищаем старые результаты из Set (оставляем только последние 10)
-            if (processedResults.size > 10) {{
-                const arr = Array.from(processedResults);
-                processedResults = new Set(arr.slice(-10));
-            }}
-        }};
-        
-        recognition.onend = () => {{
-            if (MIC_ACTIVE) {{
-                try {{ recognition.start(); }} catch(e) {{}}
-            }}
-        }};
-        
-        recognition.onerror = (event) => {{
-            console.error("Mic error:", event.error);
-        }};
-        
-        try {{ recognition.start(); }} catch(e) {{}}
-    }}
-    
-    // --- ОБРАБОТКА ГОЛОСОВОГО ВВОДА ---
-function handleVoiceInput(text) {{
-    console.log("Processing:", text);
-    
-    if (MODE === 'voice_dictation') {{
-        const isCalculateCommand = text.includes('равно') || text.includes('ответ') || text.includes('посчитай') || text.includes('итог');
-        
-        const normalizedText = normalizeText(text);
-        
-        if (normalizedText && !dictationText.endsWith(normalizedText)) {{
-            dictationText += ' ' + normalizedText;
-            dictationText = dictationText.trim();
-            updateDictationDisplay();
         }}
         
-        if (isCalculateCommand) {{
-            setTimeout(() => calculateDictation(), 300);
+        // --- РЕНДЕРИНГ ---
+        function renderQuestion() {{
+            const content = document.getElementById('content');
+            content.innerHTML = `
+                <h2>⚡ Быстрый Счет</h2>
+                <div class="question" id="question">${{currentQuestion}}</div>
+                <p>Назовите ответ вслух...</p>
+                <button onclick="toggleRunning()">${{isRunning ? '⏹ ПАУЗА' : '▶ ЗАПУСТИТЬ'}}</button>
+            `;
         }}
-    }} 
-    else if (isRunning) {{
-        // НОРМАЛИЗУЕМ произнесенный текст (заменяем слова на цифры)
-        const normalizedSpoken = normalizeText(text);
-        console.log("Normalized spoken:", normalizedSpoken);
         
-        // Извлекаем все числа из нормализованного текста
-        const numbers = normalizedSpoken.match(/\\d+/g);
-        
-        if (numbers && numbers.length > 0) {{
-            // Проверяем, есть ли правильный ответ среди названных чисел
-            const correctAnswerNum = parseInt(currentAnswer);
-            let isCorrect = false;
-            
-            for (let num of numbers) {{
-                if (parseInt(num) === correctAnswerNum) {{
-                    isCorrect = true;
-                    break;
-                }}
-            }}
-            
-            if (isCorrect) {{
-                // ПРАВИЛЬНЫЙ ОТВЕТ!
-                speak("Верно!");
-                const qEl = document.getElementById('question');
-                if (qEl) {{
-                    qEl.classList.add('correct');
-                    qEl.innerText = currentQuestion + ' = ' + currentAnswer;
-                }}
-                
-                setTimeout(() => {{
-                    nextProblem();
-                }}, 1500);
-            }} else {{
-                // НЕПРАВИЛЬНЫЙ ОТВЕТ - показываем подсказку
-                console.log("Wrong answer. Said:", numbers, "Expected:", currentAnswer);
-                const qEl = document.getElementById('question');
-                if (qEl) {{
-                    qEl.style.color = '#ff6b6b';
-                    setTimeout(() => {{
-                        qEl.style.color = '#fff';
-                    }}, 1000);
-                }}
-            }}
+        function renderDictation() {{
+            const content = document.getElementById('content');
+            content.innerHTML = `
+                <h2>🗣 Режим диктовки</h2>
+                <p>Называйте пример. Скажите <strong>'Равно'</strong>.</p>
+                <div class="dictation-box" id="dictation-display">${{dictationText || '...'}}</div>
+                ${{calculatedResult !== null ? `<div class="result">= ${{calculatedResult}}</div>` : ''}}
+                <button onclick="resetDictation()">🗑 Сброс</button>
+                <button onclick="calculateDictation()">🧮 Посчитать</button>
+            `;
         }}
-    }}
-}}
-    
-    // --- РЕНДЕРИНГ ---
-    function renderQuestion() {{
-        const content = document.getElementById('content');
-        content.innerHTML = `
-            <h2>⚡ Быстрый Счет</h2>
-            <div class="question" id="question">${{currentQuestion}}</div>
-            <p>Назовите ответ вслух...</p>
-            <button onclick="toggleRunning()">${{isRunning ? '⏹ ПАУЗА' : '▶ ЗАПУСТИТЬ'}}</button>
-        `;
-    }}
-    
-    function renderDictation() {{
-        const content = document.getElementById('content');
-        content.innerHTML = `
-            <h2>🗣 Режим диктовки</h2>
-            <p>Называйте пример. Скажите <strong>'Равно'</strong> для расчета.</p>
-            <div class="dictation-box" id="dictation-display">${{dictationText || 'Начните говорить...'}}</div>
-            ${{calculatedResult !== null ? `<div class="result">= ${{calculatedResult}}</div>` : ''}}
-            <button onclick="resetDictation()">🗑 Сбросить</button>
-            <button onclick="calculateDictation()">🧮 Посчитать</button>
-        `;
-    }}
-    
-    function updateDictationDisplay() {{
-        const display = document.getElementById('dictation-display');
-        if (display) {{
-            display.innerText = dictationText || 'Начните говорить...';
+        
+        function updateDictationDisplay() {{
+            const d = document.getElementById('dictation-display');
+            if (d) d.innerText = dictationText || '...';
         }}
-    }}
-    
-    function calculateDictation() {{
-        let expr = dictationText;
-        expr = expr.replace(/[^0-9+\\-*/.\\s]/g, '');
-        expr = expr.trim();
         
-        console.log("Calculating:", expr);
-        
-        if (expr) {{
-            try {{
-                calculatedResult = eval(expr);
-                renderDictation();
-            }} catch(e) {{
-                console.error("Calculation error:", e);
-                calculatedResult = 'Ошибка в выражении';
-                renderDictation();
-            }}
-        }} else {{
-            calculatedResult = 'Нет данных для расчета';
+        function calculateDictation() {{
+            let expr = dictationText.replace(/[^0-9+\\-*/.\\s]/g, '').trim();
+            if (expr) {{
+                try {{ calculatedResult = eval(expr); }} catch(e) {{ calculatedResult = 'Ошибка'; }}
+            }} else {{ calculatedResult = 'Пусто'; }}
             renderDictation();
         }}
-    }}
-    
-    function resetDictation() {{
-        dictationText = '';
-        calculatedResult = null;
-        processedResults.clear(); // Очищаем кэш обработанных результатов
-        renderDictation();
-    }}
-    
-    function toggleRunning() {{
-        isRunning = !isRunning;
-        if (isRunning) {{
-            nextProblem();
-        }} else {{
-            currentQuestion = 'Пауза';
-            renderQuestion();
+        
+        function resetDictation() {{
+            dictationText = ''; calculatedResult = null; processedHashes.clear();
+            renderDictation();
         }}
-    }}
-    
-    // --- ИНИЦИАЛИЗАЦИЯ ---
-    if (MODE === 'voice_dictation') {{
-        renderDictation();
-    }} else {{
-        renderQuestion();
-    }}
-</script>
+        
+        function toggleRunning() {{
+            isRunning = !isRunning;
+            if (isRunning) nextProblem();
+            else {{ currentQuestion = 'Пауза'; renderQuestion(); }}
+        }}
+        
+        if (MODE === 'voice_dictation') renderDictation();
+        else renderQuestion();
+    </script>
 </body>
 </html>
 """
 
-# Отображаем HTML
 st.components.v1.html(html_code, height=600, scrolling=True)
