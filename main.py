@@ -61,11 +61,11 @@ if not st.session_state.mic_active:
         st.session_state.mic_active = True
         st.rerun()
 else:
-    st.success("✅ Микрофон активен (звук перезагрузки отключен)")
+    st.success("✅ Микрофон активен (Режим постоянной записи)")
 
 st.markdown('</div>', unsafe_allow_html=True)
 
-# --- ГЛАВНЫЙ HTML С ВСЕЙ ЛОГИКОЙ ---
+# --- ГЛАВНЫЙ HTML ---
 html_code = f"""
 <!DOCTYPE html>
 <html>
@@ -128,9 +128,10 @@ html_code = f"""
         let dictationText = '';
         let calculatedResult = null;
         
-        // Защита от дублей (для мобильных)
+        // Защита от дублей
         let processedHashes = new Set();
         let lastProcessTime = 0;
+        let restartTimeout; // Таймер для перезапуска
 
         // --- НОРМАЛИЗАЦИЯ (Слова -> Цифры) ---
         function normalizeText(text) {{
@@ -203,26 +204,23 @@ html_code = f"""
             }}, 500);
         }}
         
-        // --- РАСПОЗНАВАНИЕ (БЕЗ ЗВУКА ПЕРЕЗАГРУЗКИ) ---
+        // --- РАСПОЗНАВАНИЕ (С ТИХИМ РЕСТАРТОМ) ---
         let recognition;
         if (MIC_ACTIVE && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {{
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             recognition = new SpeechRecognition();
             
-            // ВАЖНО: Отключаем промежуточные результаты, чтобы не было шума и дублей
             recognition.interimResults = false; 
-            recognition.continuous = true; // Продолжаем слушать
+            recognition.continuous = true; 
             recognition.lang = 'ru-RU';
             
             recognition.onresult = (event) => {{
                 const currentTime = Date.now();
-                // Защита от частых срабатываний (300мс)
                 if (currentTime - lastProcessTime < 300) return;
                 
                 for (let i = 0; i < event.results.length; ++i) {{
                     if (event.results[i].isFinal) {{
                         const transcript = event.results[i][0].transcript.trim();
-                        // Хэш для уникальности
                         const hash = transcript + event.results[i][0].confidence;
                         
                         if (!processedHashes.has(hash)) {{
@@ -230,20 +228,31 @@ html_code = f"""
                             lastProcessTime = currentTime;
                             handleVoiceInput(transcript.toLowerCase());
                             
-                            // Чистим память хэшей
                             if (processedHashes.size > 20) processedHashes.clear();
                         }}
                     }}
                 }}
             }};
             
-            // ВАЖНО: Убрали recognition.onend, который делал restart().
-            // Теперь микрофон просто слушает, пока браузер сам не решит остановить (например, при тишине 10-15 сек).
-            // Если он остановится, пользователь увидит сообщение об ошибке или просто тишину, но звука "клик" не будет.
+            // ВАЖНО: Тихий рестарт при остановке
+            recognition.onend = () => {{
+                if (MIC_ACTIVE) {{
+                    // Небольшая задержка перед рестартом, чтобы избежать цикла ошибок
+                    clearTimeout(restartTimeout);
+                    restartTimeout = setTimeout(() => {{
+                        try {{
+                            recognition.start();
+                        }} catch(e) {{
+                            // Игнорируем ошибку, если уже запущено
+                        }}
+                    }}, 100); 
+                }}
+            }};
             
             recognition.onerror = (event) => {{
-                console.error("Mic error:", event.error);
-                // Если ошибка 'no-speech', можно попробовать перезапустить тихо, но лучше оставить как есть
+                console.log("Mic status:", event.error);
+                // При ошибке 'no-speech' или 'aborted' мы ничего не делаем, 
+                // так как onend сработает следом и перезапустит микрофон.
             }};
             
             try {{ recognition.start(); }} catch(e) {{}}
@@ -288,7 +297,6 @@ html_code = f"""
                         }}
                         setTimeout(() => nextProblem(), 1500);
                     }} else {{
-                        // Подсветка ошибки
                         if (qEl) {{
                             qEl.classList.add('wrong');
                             setTimeout(() => qEl.classList.remove('wrong'), 800);
